@@ -10,11 +10,14 @@
 --   将来会直接报错, 所以不要再用。
 --
 -- 【本机环境约定】
---   * 发行版: WSL Ubuntu, 用户 liuxd
---   * conda:   /home/liuxd/miniforge3 (conda-forge channel)
---   * pyright: 装在 conda base 里 → /home/liuxd/miniforge3/bin/pyright-langserver
---              版本 1.1.414, 由 conda-forge 的 pyright 包提供(自带 nodejs 26.13.1)
---   * nvim:    /home/liuxd/.local/bin/nvim → nvim-source/bin/nvim
+--   * 发行版: WSL Ubuntu (本地) / server41 Ubuntu 20.04 (远程), 用户 liuxd
+--   * conda:   自动探测 —— WSL 是 ~/miniforge3, server41 是 ~/miniconda3
+--              (见下面 conda_root())
+--   * pyright: 装在 conda base 里 → <conda_root>/bin/pyright-langserver
+--              版本 1.1.414, 由 conda-forge 的 pyright 包提供(自带 nodejs)
+--   * nvim:    ~/.local/bin/nvim → nvim-source*/bin/nvim
+--              (WSL 0.12.7; server41 从源码编译, 因为官方包要 GLIBC_2.34
+--               而 server41 是 glibc 2.31)
 --
 -- 【换机器 / 换安装位置时的做法】
 --   本文件不写死 pyright 的绝对路径, 而是由 executable() 按固定顺序找。
@@ -41,6 +44,36 @@
 --------------------------------------------------------------------------------
 
 --------------------------------------------------------------------------------
+-- conda_root()
+--------------------------------------------------------------------------------
+-- 返回 conda 安装根目录(里面有 bin/ 和 envs/), 找不到返回 nil。
+--
+-- 不写死路径, 因为不同机器上的 conda 装法不一样:
+--   * WSL   → ~/miniforge3   (conda-forge 装的 miniforge)
+--   * server41 → ~/miniconda3 (Anaconda 官方 miniconda)
+-- 写死任何一个都会让另一台机器的 pyright 找不到解释器。
+--
+-- 优先用 CONDA_EXE(conda 自己设的环境变量), 再试常见目录名。
+--------------------------------------------------------------------------------
+local function conda_root()
+    -- conda 初始化后会设 CONDA_EXE, 直接从它反推根目录
+    if vim.env.CONDA_EXE and vim.env.CONDA_EXE ~= "" then
+        local root = vim.fn.fnamemodify(vim.env.CONDA_EXE, ":h:h")
+        if vim.fn.isdirectory(root) == 1 then
+            return root
+        end
+    end
+
+    for _, name in ipairs({ "miniforge3", "miniconda3", "anaconda3", "miniconda", "conda" }) do
+        local dir = vim.fn.expand("~/" .. name)
+        if vim.fn.isdirectory(dir .. "/bin") == 1 then
+            return dir
+        end
+    end
+    return nil
+end
+
+--------------------------------------------------------------------------------
 -- executable(name)
 --------------------------------------------------------------------------------
 -- 解析可执行文件的绝对路径, 找不到时返回裸名字。
@@ -48,7 +81,7 @@
 -- 【查找顺序】(第一个可用的就赢)
 --   1) ~/.local/bin/<name>  ← 优先! 这是「指哪指哪」的开关
 --   2) PATH 里搜 (exepath)
---   3) ~/miniforge3/bin/<name>  ← conda base 兜底
+--   3) <conda_root>/bin/<name>  ← conda base 兜底
 --   4) 返回裸名字(让 LSP 报「找不到命令」这种明确的错)
 --
 -- 【为什么 ~/.local/bin 排第一】
@@ -67,7 +100,7 @@
 --   不是每台机器都会先建 symlink。symlink 缺失时仍要能自动工作:
 --     * PATH —— 交互式 shell 里 conda 初始化过, 直接能找到
 --     * conda base —— nvim 从 tmux / 桌面 / VS Code remote 启动时, PATH
---       里没有 miniforge3/bin, 这条兜底救命
+--       里没有 conda 的 bin, 这条兜底救命
 --
 -- 【悬空 symlink 怎么办】
 --   vim.fn.executable() 会跟随 symlink 解析目标, 目标是死链时返回 0,
@@ -87,9 +120,12 @@ local function executable(name)
     end
 
     -- 3) conda base 兜底(nvim 非交互启动时 PATH 里没有 conda)
-    local fallback = vim.fn.expand("~/miniforge3/bin/" .. name)
-    if vim.fn.executable(fallback) == 1 then
-        return fallback
+    local root = conda_root()
+    if root then
+        local fallback = root .. "/bin/" .. name
+        if vim.fn.executable(fallback) == 1 then
+            return fallback
+        end
     end
 
     -- 4) 都找不到, 交回裸名字
@@ -103,7 +139,7 @@ end
 --
 -- 候选顺序:
 --   1) $CONDA_PREFIX/bin/python  —— 启动 nvim 时激活的 conda 环境
---   2) ~/miniforge3/bin/python  —— conda base(没有激活环境时的默认)
+--   2) <conda_root>/bin/python  —— conda base(没有激活环境时的默认)
 --
 -- 用 vim.fn.executable 逐个检查, 保证返回的路径真的能执行 —— 有些环境
 -- 被删了但 CONDA_PREFIX 还留在环境变量里, 这种情况下会跳过它。
@@ -115,7 +151,10 @@ local function conda_python()
         table.insert(candidates, vim.env.CONDA_PREFIX .. "/bin/python")
     end
     -- 情况 B: 没激活任何环境, 用 base
-    table.insert(candidates, vim.fn.expand("~/miniforge3/bin/python"))
+    local root = conda_root()
+    if root then
+        table.insert(candidates, root .. "/bin/python")
+    end
 
     for _, py in ipairs(candidates) do
         if vim.fn.executable(py) == 1 then

@@ -38,3 +38,9 @@ cp nvim-config/ -r ~/.config/nvim
 X. L.
 2026/12/3 0:14
 
+Note: for old machines, official binaries might not work. Building from source
+might help.
+
+X. L.
+2026/12/3 17:41
+

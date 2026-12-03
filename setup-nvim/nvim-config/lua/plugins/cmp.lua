@@ -16,6 +16,20 @@
 --   <CR>       接受当前选中项(如果菜单没开, 正常换行)
 --   <Tab>      补全菜单开着 → 选下一项; 没开 → 正常的缩进/制表
 --   <S-Tab>    补全菜单开着 → 选上一项; 没开 → 反向缩进
+--   <C-b>      文档窗向上滚 4 行
+--   <C-f>      文档窗向下滚 4 行
+--   <C-u>      文档窗向上滚 12 行(大步)
+--   <C-d>      文档窗向下滚 12 行(大步)
+--
+-- 【两个浮窗的区别】(这是最容易搞混的地方)
+--   1) 候选列表 —— <C-L> 弹出的那列条目。
+--      滚动靠「移动选中项」: <Tab>/<S-Tab> 或 <C-n>/<C-p>。
+--      选中项移动时列表自动跟随滚动。
+--      ★ 这个浮窗不支持鼠标滚轮(nvim-cmp 源码里没有任何 mouse/ScrollWheel
+--        处理), 只有键盘。
+--   2) 文档窗 —— 侧边显示当前选中候选的文档(函数签名、参数类型、docstring)。
+--      随补全自动弹出(默认 auto_open = true), 用 <C-b>/<C-f>/<C-u>/<C-d> 滚动。
+--      ★ 这个窗支持鼠标滚轮(它是普通浮窗 buffer)。
 --
 -- 【自动补全是关掉的】
 --   completion.autocomplete = false —— 只有按 <C-L> 才真正向 pyright 发请求。
@@ -107,6 +121,35 @@ return {
                 -- 接受选中项。select = true 表示若当前项是文本(非 snippet)就
                 -- 直接插入, 而不是先进入 snippet 的编辑状态。
                 ["<CR>"] = cmp.mapping.confirm({ select = true }),
+
+                -- 滚动文档窗。delta 是行数, 正数向下, 负数向上。
+                -- 这四个键只影响「文档窗」, 不会移动候选列表的选中项。
+                --
+                -- 两组不同的步长, 方便快速定位:
+                --   <C-b> / <C-f>   小步(4 行)   —— 精调
+                --   <C-u> / <C-d>   大步(12 行)  —— 快速翻
+                --
+                -- ★ 关于 <C-d> / <C-u> 覆盖了原生键位的问题:
+                --   insert 模式下 <C-d> 是「删除一个 shiftwidth 的缩进」
+                --   (:help i_CTRL-D), <C-u> 是「删到行首」。直接覆盖会破坏
+                --   Python 的缩进编辑。
+                --   但 cmp.mapping.scroll_docs() 带了 fallback: 文档窗不可见时
+                --   cmp.scroll_docs() 返回 false, 此时 fallback() 会把按键
+                --   原样交还给 Neovim, 原生行为照常生效。
+                --   也就是说: 文档窗开着 → 滚动文档; 没开 → 正常删缩进。
+                --
+                --   源码依据 (lua/cmp/config/mapping.lua):
+                --     mapping.scroll_docs = function(delta)
+                --       return function(fallback)
+                --         if not require('cmp').scroll_docs(delta) then
+                --           fallback()      -- ← 交还原键
+                --         end
+                --       end
+                --     end
+                ["<C-b>"] = cmp.mapping.scroll_docs(-4),
+                ["<C-f>"] = cmp.mapping.scroll_docs(4),
+                ["<C-u>"] = cmp.mapping.scroll_docs(-12),
+                ["<C-d>"] = cmp.mapping.scroll_docs(12),
 
                 -- Tab: 菜单开着就选下一项, 没开着就走原来的行为(缩进)
                 ["<Tab>"] = cmp.mapping(function(fallback)
