@@ -16,6 +16,14 @@
 --              版本 1.1.414, 由 conda-forge 的 pyright 包提供(自带 nodejs 26.13.1)
 --   * nvim:    /home/liuxd/.local/bin/nvim → nvim-source/bin/nvim
 --
+-- 【换机器 / 换安装位置时的做法】
+--   本文件不写死 pyright 的绝对路径, 而是由 executable() 按固定顺序找。
+--   如果 pyright 装在别的地方(比如 npm 全局目录、某个 venv、/opt/pyright),
+--   建一条 symlink 指过去就行, 配置一个字都不用改:
+--       ln -s <真正的 pyright-langserver 路径> ~/.local/bin/pyright-langserver
+--   symlink 优先级高于 PATH, 不会被 PATH 顺序意外盖掉。
+--   详见下面 executable() 的注释。
+--
 -- 【解释器如何跟随 conda】
 --   pyright 本身只是类型检查器, 它分析代码时要调用一个「真实的 Python 解释器」
 --   来获取标准库和第三方包的类型信息。这个解释器就是 pythonPath。
@@ -37,27 +45,54 @@
 --------------------------------------------------------------------------------
 -- 解析可执行文件的绝对路径, 找不到时返回裸名字。
 --
--- 为什么要绝对路径而不是直接写 "pyright-langserver":
---   1) Windows 侧的 PATH 会渗进 WSL。如果只用裸名字, 有可能命中 Windows 上
---      的 node/npm/pyright, 那是一个 Windows 版二进制, 和 WSL 里的文件路径
---      根本不兼容, LSP 会启动失败或报奇怪的错。
---   2) nvim 不一定是从交互式 shell 启动的(比如从 tmux、桌面快捷方式、
---      VS Code remote 启动)。非交互 shell 不会跑 .bashrc 里的 conda 初始化,
---      PATH 里就没有 miniforge3/bin, 裸名字直接找不到。
+-- 【查找顺序】(第一个可用的就赢)
+--   1) ~/.local/bin/<name>  ← 优先! 这是「指哪指哪」的开关
+--   2) PATH 里搜 (exepath)
+--   3) ~/miniforge3/bin/<name>  ← conda base 兜底
+--   4) 返回裸名字(让 LSP 报「找不到命令」这种明确的错)
 --
--- 策略: 先问 exepath(按当前 PATH 找), 找不到再按 conda base 的固定路径兜底,
---        两个都没有才返回裸名字(让 LSP 报"找不到命令"这种明确的错)。
+-- 【为什么 ~/.local/bin 排第一】
+--   那是 symlink 的位置。写法:
+--       ln -s <pyright 真正的位置> ~/.local/bin/pyright-langserver
+--   好处是「配置」和「安装位置」解耦: 换机器、pyright 装在别的路径
+--   (比如 /opt/pyright、某个 venv、npm 全局目录), 只要改这条 symlink,
+--   本文件一个字都不用动。而且 symlink 是显式声明, 优先级高于 PATH,
+--   不会被 PATH 顺序意外盖掉。
+--
+--   顺带解决了 WSL 的一个经典坑: Windows 侧的 PATH 会渗进 WSL, 用裸名字
+--   可能命中 Windows 版二进制(和 WSL 路径不兼容, LSP 起不来)。
+--   绝对路径 + symlink 就没有这个问题。
+--
+-- 【为什么还要 PATH 和 conda 兜底】
+--   不是每台机器都会先建 symlink。symlink 缺失时仍要能自动工作:
+--     * PATH —— 交互式 shell 里 conda 初始化过, 直接能找到
+--     * conda base —— nvim 从 tmux / 桌面 / VS Code remote 启动时, PATH
+--       里没有 miniforge3/bin, 这条兜底救命
+--
+-- 【悬空 symlink 怎么办】
+--   vim.fn.executable() 会跟随 symlink 解析目标, 目标是死链时返回 0,
+--   于是自动落到下一条候选, 不会把 nvim 卡死。
 --------------------------------------------------------------------------------
 local function executable(name)
+    -- 1) 用户显式指定的 symlink —— 优先级最高
+    local link = vim.fn.expand("~/.local/bin/" .. name)
+    if vim.fn.executable(link) == 1 then
+        return link
+    end
+
+    -- 2) 按当前 PATH 找
     local found = vim.fn.exepath(name)
     if found ~= "" then
         return found
     end
-    -- nvim 若不是从交互 shell 启动, PATH 里可能没有 conda, 这里兜底
+
+    -- 3) conda base 兜底(nvim 非交互启动时 PATH 里没有 conda)
     local fallback = vim.fn.expand("~/miniforge3/bin/" .. name)
     if vim.fn.executable(fallback) == 1 then
         return fallback
     end
+
+    -- 4) 都找不到, 交回裸名字
     return name
 end
 
